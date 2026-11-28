@@ -1,5 +1,7 @@
 import os
-from pydantic import BaseSettings, Field
+from pydantic_settings import BaseSettings
+from pydantic import Field, model_validator
+from typing import Optional
 
 class Settings(BaseSettings):
     # Database settings
@@ -8,7 +10,7 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = Field(..., env='POSTGRES_DB')
     POSTGRES_HOST: str = Field('db', env='POSTGRES_HOST')
     POSTGRES_PORT: int = Field(5432, env='POSTGRES_PORT')
-    POSTGRES_URL: str = None
+    POSTGRES_URL: Optional[str] = None
 
     # Gemini API key
     GEMINI_API_KEY: str = Field(..., env='GEMINI_API_KEY')
@@ -21,12 +23,18 @@ class Settings(BaseSettings):
         env_file = os.path.join(os.path.dirname(__file__), '..', '..', '..', '.env')
         env_file_encoding = 'utf-8'
 
-    def __post_init__(self):
-        # Build PostgreSQL connection URL if not supplied
-        if not self.POSTGRES_URL:
-            self.POSTGRES_URL = (
-                f"postgresql+psycopg2://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-                f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+    @model_validator(mode='after')
+    def build_postgres_url(cls, values):
+        if not values.POSTGRES_URL:
+            values.POSTGRES_URL = (
+                f"postgresql+psycopg2://{values.POSTGRES_USER}:{values.POSTGRES_PASSWORD}"
+                f"@{values.POSTGRES_HOST}:{values.POSTGRES_PORT}/{values.POSTGRES_DB}"
             )
+        return values
 
 settings = Settings()
+
+
+
+
+

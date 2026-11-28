@@ -1,0 +1,17 @@
+fastapi==0.115.0
+uvicorn[standard]==0.31.0
+sqlalchemy==2.0.35
+pgvector==0.2.5
+alembic==1.13.2
+python-dotenv==1.0.1
+pydantic==2.9.2
+pydantic-settings==2.5.0
+sentence-transformers==3.0.1
+langchain==0.3.1
+langgraph==0.2.25
+torch==2.6.0
+# weasyprint removed; using Playwright for PDF generation
+pandas==2.2.2
+pandera==0.18.3
+python-multipart==0.0.9
+playwright==1.45.0

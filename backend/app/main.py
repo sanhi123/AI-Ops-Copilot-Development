@@ -1,13 +1,14 @@
 from fastapi import FastAPI
-from app.api import chat, kpis, health, reports, data_health
+from app.api import ingest, kpi, health, reports, rag, dq
 
 app = FastAPI(title="AI Ops Copilot Backend")
 
-app.include_router(chat.router, prefix="/chat", tags=["chat"])
-app.include_router(kpis.router, prefix="/dashboard/kpis", tags=["kpis"])
-app.include_router(health.router, prefix="/health", tags=["health"])
-app.include_router(reports.router, prefix="/reports", tags=["reports"])
-app.include_router(data_health.router, prefix="/data-health", tags=["data-health"])
+app.include_router(ingest.router, prefix="/api", tags=["ingest"])
+app.include_router(kpi.router, prefix="/api", tags=["kpi"])
+app.include_router(health.router, prefix="/api", tags=["health"])
+app.include_router(reports.router, prefix="/api", tags=["reports"])
+app.include_router(rag.router, prefix="/api", tags=["rag"])
+app.include_router(dq.router, prefix="/api", tags=["dq"])
 
 # Root endpoint for quick sanity check
 @app.get("/")
