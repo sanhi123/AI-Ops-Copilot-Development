@@ -30,3 +30,10 @@ def get_test_db():
 app.dependency_overrides["app.db.base.SessionLocal"] = get_test_db
 # Ensure routers are included (they already are in main)
 client = TestClient(app)
+
+
+def test_health_endpoint():
+    response = client.get("/api/")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
