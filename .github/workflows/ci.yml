@@ -28,8 +28,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
           pip install alembic
+      - name: Wait for PostgreSQL
+        run: |
+          for attempt in {1..30}; do
+            pg_isready --host=localhost --port=5432 --username=postgres --dbname=testdb && exit 0
+            sleep 2
+          done
+          echo "PostgreSQL did not become ready in time" >&2
+          exit 1
       - name: Apply migrations
-        run: alembic -c backend/alembic.ini upgrade head
+        working-directory: backend
+        run: alembic -c alembic.ini upgrade head
       - name: Run backend tests
         run: python -m pytest -q backend
   frontend-tests:
