@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import List, Optional
 
 from sqlalchemy import Column, Integer, String, Date, DateTime, Float, Text, ForeignKey, Boolean, UniqueConstraint, Index
-from sqlalchemy.dialects.postgresql import UUID, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from pgvector.sqlalchemy import Vector
 
 # pgvector type
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -103,7 +104,7 @@ class DocChunk(Base):
     chunk_index = Column(Integer, nullable=False)
     chunk_text = Column(Text, nullable=False)
     # Embedding vector (pgvector)
-    embedding = Column(ARRAY(Float), nullable=False)  # stored as float[]; Alembic will convert to VECTOR type
+    embedding = Column(Vector(384), nullable=False)
     # Full‑text search vector
     search_vector = Column(TSVECTOR)
     source_location = Column(String, nullable=True)  # e.g., page number or section
@@ -112,13 +113,19 @@ class DocChunk(Base):
         # GIN index for full‑text search (added via migration)
         Index("ix_doc_chunks_search_vector", "search_vector", postgresql_using="gin"),
         # HNSW index for ANN (added via migration)
-        Index(
-            "ix_doc_chunks_embedding_hnsw",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_with="(m=16, ef_construction=200)",
-        ),
     )
 
     def __repr__(self) -> str:
         return f"<DocChunk doc={self.document_id} idx={self.chunk_index}>"
+
+
+class Report(Base):
+    __tablename__ = "reports"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_id = Column(String, ForeignKey("pipeline_runs.batch_id"), nullable=True)
+    report_type = Column(String, nullable=False, default="commercial")
+    html_content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    status = Column(String, nullable=False, default="completed")
+
+    __table_args__ = (Index("ix_reports_created_at", "created_at"),)

@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException, Query
-from ..services.dq_service import run_quality_checks
-
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.services.dq_service import quality_summary, run_quality_checks
 router = APIRouter()
-
-@router.get("/dq/run", summary="Run data quality checks for a batch")
-async def dq_run(batch_id: str = Query(..., description="Batch UUID")):
+@router.get("/dq/{batch_id}")
+def get_quality(batch_id: str, db: Session = Depends(get_db)):
+    try: return quality_summary(db, batch_id)
+    except ValueError as exc: raise HTTPException(404, str(exc))
+@router.post("/dq/{batch_id}/run")
+def run_quality(batch_id: str, db: Session = Depends(get_db)):
     try:
-        result = await run_quality_checks(batch_id)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        result = run_quality_checks(db, batch_id); db.commit(); return result
+    except ValueError as exc: raise HTTPException(404, str(exc))

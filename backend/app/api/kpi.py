@@ -1,12 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
-from ..services.kpi_service import get_kpi_sales_by_product
-
+from datetime import date
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.services.kpi_service import commercial_kpis
 router = APIRouter()
-
-@router.get("/kpi/sales_by_product", summary="Get sales KPI per product")
-async def sales_by_product(batch_id: str = Query(..., description="Batch UUID")):
-    try:
-        result = await get_kpi_sales_by_product(batch_id)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+@router.get("/kpi/commercial")
+def get_commercial_kpis(batch_id: str | None = None, start: date | None = Query(None), end: date | None = Query(None), db: Session = Depends(get_db)):
+    return commercial_kpis(db, batch_id, start, end)

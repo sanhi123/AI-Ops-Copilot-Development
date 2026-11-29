@@ -1,38 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import { ChangeEvent, useEffect, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../api';
-import KPIChart from './KPIChart';
-
-interface KPI {
-  product: string;
-  revenue: number;
+type KPI = { totals: { revenue:number; units_sold:number; transactions:number; average_selling_price:number }; by_product: Item[]; by_region: Item[]; trend: {period:string; revenue:number}[]}; type Item={name:string;label:string;revenue:number;units:number};
+const money = (value:number) => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(value);
+export default function Dashboard() {
+ const [page,setPage]=useState('Overview'), [kpi,setKpi]=useState<KPI|null>(null), [error,setError]=useState(''), [message,setMessage]=useState(''), [uploading,setUploading]=useState(false), [files,setFiles]=useState<Record<string,File|null>>({products:null,regions:null,sales:null}), [docs,setDocs]=useState<File[]>([]), [question,setQuestion]=useState(''), [answer,setAnswer]=useState<any>(null), [report,setReport]=useState<any>(null), [batches,setBatches]=useState<any[]>([]), [selectedBatch,setSelectedBatch]=useState(''), [quality,setQuality]=useState<any>(null), [analytics,setAnalytics]=useState<any>(null);
+ const refresh=()=>api.get<KPI>('/kpi/commercial').then(r=>setKpi(r.data)).catch(()=>setError('Unable to load analytics. Upload validated sales data to get started.'));
+ const loadBatches=()=>api.get('/ingest/batches').then(r=>{setBatches(r.data);if(!selectedBatch&&r.data[0])setSelectedBatch(r.data[0].batch_id)}).catch(()=>undefined);
+ useEffect(()=>{refresh(); loadBatches(); api.get('/reports/latest').then(r=>setReport(r.data)).catch(()=>undefined)},[]);
+ const upload=async()=>{if(!files.products||!files.regions||!files.sales){setError('Select all three CSV files.');return} setUploading(true);setError('');try {const f=new FormData();Object.entries(files).forEach(([n,v])=>f.append(n,v!));const r=await api.post('/ingest/upload',f);setMessage(`Batch ${r.data.batch_id} ingested: ${r.data.sales} sales records.`);setSelectedBatch(r.data.batch_id);refresh();loadBatches()}catch(e:any){setError(e.response?.data?.detail||'Upload failed')}finally{setUploading(false)}};
+ const uploadDocs=async()=>{if(!docs.length)return; try{const f=new FormData();docs.forEach(x=>f.append('files',x));const r=await api.post('/documents/upload',f);setMessage(`${r.data.documents.length} document(s) processed.`)}catch(e:any){setError(e.response?.data?.detail||'Document upload failed')}};
+ const ask=async()=>{try{setAnswer(await api.post('/documents/query',{question}).then(r=>r.data))}catch(e:any){setError(e.response?.data?.detail||'Question failed')}};
+ const generate=async()=>{try{const r=await api.post('/reports/generate');setReport(r.data);setMessage('Commercial report generated.')}catch(e:any){setError(e.response?.data?.detail||'Report generation failed')}};
+ const loadQuality=async()=>{if(!selectedBatch)return;try{setQuality(await api.get(`/dq/${selectedBatch}`).then(r=>r.data))}catch(e:any){setError(e.response?.data?.detail||'Unable to load data quality results')}};
+ const runAnalytics=async()=>{if(!question.trim())return;try{setAnalytics(await api.post('/analytics/query',{question}).then(r=>r.data))}catch(e:any){setError(e.response?.data?.detail||'AI analytics request failed')}};
+ const pick=(name:string)=>(e:ChangeEvent<HTMLInputElement>)=>setFiles({...files,[name]:e.target.files?.[0]||null});
+ const nav=['Overview','Sales Analytics','Data Management','Data Quality','AI Analytics','Document Intelligence','Reports','Settings'];
+ return <div className="app"><aside><div className="brand">AI Ops <span>Copilot</span></div>{nav.map(x=><button className={page===x?'active':''} onClick={()=>setPage(x)} key={x}>{x}</button>)}</aside><main><header><div><p className="eyebrow">PHARMACEUTICAL COMMERCIAL INTELLIGENCE</p><h1>{page}</h1></div><button className="secondary" onClick={refresh}>Refresh data</button></header>{error&&<div className="notice error">{error}</div>}{message&&<div className="notice">{message}</div>}
+ {(page==='Overview'||page==='Sales Analytics')&&<>{kpi&&<><section className="cards"><Card label="Total revenue" value={money(kpi.totals.revenue)}/><Card label="Units sold" value={kpi.totals.units_sold.toLocaleString()}/><Card label="Sales transactions" value={kpi.totals.transactions.toLocaleString()}/><Card label="Average selling price" value={money(kpi.totals.average_selling_price)}/></section><section className="grid"><Panel title="Revenue trend"><ResponsiveContainer width="100%" height={260}><LineChart data={kpi.trend}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="period"/><YAxis/><Tooltip/><Line dataKey="revenue" stroke="#3264d5" strokeWidth={3}/></LineChart></ResponsiveContainer></Panel><Panel title="Revenue by product"><ResponsiveContainer width="100%" height={260}><BarChart data={kpi.by_product}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="name"/><YAxis/><Tooltip/><Bar dataKey="revenue" fill="#1f9d7a"/></BarChart></ResponsiveContainer></Panel></section><Panel title="Regional performance"><Data rows={kpi.by_region}/></Panel></>}{!kpi&&<Empty text="No commercial data yet. Upload products, regions, and sales CSV files in Data Management."/>}</>}
+ {page==='Data Management'&&<Panel title="Upload commercial data"><p>All files are validated before a pipeline batch is created.</p><div className="upload-grid">{['products','regions','sales'].map(n=><label key={n}>{n}.csv<input type="file" accept=".csv" onChange={pick(n)}/><small>{files[n]?.name||'No file selected'}</small></label>)}</div><button disabled={uploading} onClick={upload}>{uploading?'Validating and ingesting…':'Upload CSV batch'}</button></Panel>}
+ {page==='Data Quality'&&<Panel title="Data quality"><div className="ask"><select value={selectedBatch} onChange={e=>setSelectedBatch(e.target.value)}><option value="">Select a batch</option>{batches.map(x=><option value={x.batch_id} key={x.batch_id}>{x.batch_id}</option>)}</select><button onClick={loadQuality}>View quality</button></div>{quality&&<><section className="cards"><Card label="Quality score" value={`${quality.score}%`}/><Card label="Critical failures" value={String(quality.critical_failures)}/></section><table><thead><tr><th>Check</th><th>Severity</th><th>Status</th><th>Details</th></tr></thead><tbody>{quality.checks.map((x:any)=><tr key={x.check_name}><td>{x.check_name}</td><td>{x.severity}</td><td>{x.passed?'Passed':'Failed'}</td><td>{JSON.stringify(x.details)}</td></tr>)}</tbody></table></>}{!quality&&<Empty text="Choose an uploaded batch to view persisted validation results."/>}</Panel>}
+ {page==='AI Analytics'&&<Panel title="Natural-language analytics"><p>Ask a commercial question. Generated SQL is validated before it can run.</p><div className="ask"><input value={question} onChange={e=>setQuestion(e.target.value)} placeholder="e.g. Revenue by product this month"/><button onClick={runAnalytics}>Analyze</button></div>{analytics&&<><h3>Generated SQL</h3><pre>{analytics.sql}</pre><p>{analytics.explanation}</p><ResultTable rows={analytics.results}/></>}</Panel>}
+ {page==='Document Intelligence'&&<><Panel title="Upload source documents"><input type="file" accept=".pdf,.txt" multiple onChange={e=>setDocs(Array.from(e.target.files||[]))}/><button onClick={uploadDocs}>Process documents</button></Panel><Panel title="Ask your documents"><div className="ask"><input value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question grounded in uploaded documents"/><button onClick={ask}>Ask</button></div>{answer&&<><p>{answer.answer}</p><h4>Retrieved evidence</h4>{answer.evidence.map((x:any)=><article className="evidence" key={`${x.document_id}-${x.chunk_index}`}><b>{x.title} · chunk {x.chunk_index+1}</b><p>{x.text}</p></article>)}</>}</Panel></>}
+ {page==='Reports'&&<Panel title="Commercial reports"><p>Reports include live product and regional performance calculated from the database.</p><button onClick={generate}>Generate report</button>{report&&<div className="report-links"><span>Latest report #{report.id}</span><a target="_blank" href={`/api/reports/${report.id}`}>HTML preview</a><a href={`/api/reports/${report.id}/pdf`}>Download PDF</a></div>}</Panel>}
+ {page==='Settings'&&<Panel title="Settings"><p>Set DATABASE_URL and GEMINI_API_KEY in your backend environment. Never add credentials to the frontend.</p></Panel>}</main></div>
 }
-
-const Dashboard: React.FC = () => {
-  const [kpis, setKpis] = useState<KPI[]>([]);
-  const [batchId, setBatchId] = useState<string>('');
-
-  useEffect(() => {
-    if (batchId) {
-      api
-        .get<KPI[]>(`/kpi/sales_by_product?batch_id=${batchId}`)
-        .then((res) => setKpis(res.data))
-        .catch(console.error);
-    }
-  }, [batchId]);
-
-  return (
-    <div className="dashboard">
-      <h1 className="title">AI Ops Copilot Dashboard</h1>
-      <input
-        type="text"
-        placeholder="Batch UUID"
-        value={batchId}
-        onChange={(e) => setBatchId(e.target.value)}
-        className="input-field"
-      />
-      {kpis.length > 0 && <KPIChart data={kpis} />}
-    </div>
-  );
-};
-
-export default Dashboard;
+function Card({label,value}:{label:string;value:string}){return <div className="card"><small>{label}</small><strong>{value}</strong></div>}; function Panel({title,children}:{title:string;children:any}){return <section className="panel"><h2>{title}</h2>{children}</section>}; function Empty({text}:{text:string}){return <div className="empty">{text}</div>}; function Data({rows}:{rows:Item[]}){return <table><thead><tr><th>Region</th><th>Revenue</th><th>Units</th></tr></thead><tbody>{rows.map(x=><tr key={x.name}><td>{x.label}</td><td>{money(x.revenue)}</td><td>{x.units.toLocaleString()}</td></tr>)}</tbody></table>}
+function ResultTable({rows}:{rows:Record<string,unknown>[]}){if(!rows.length)return <Empty text="The validated query returned no rows."/>;const columns=Object.keys(rows[0]);return <table><thead><tr>{columns.map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{columns.map(x=><td key={x}>{String(row[x]??'')}</td>)}</tr>)}</tbody></table>}

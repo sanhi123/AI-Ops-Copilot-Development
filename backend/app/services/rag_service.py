@@ -1,102 +1,66 @@
-# backend/app/services/rag_service.py
-"""RAG (Retrieval‑Augmented Generation) service implementation.
-
-This module provides two primary functions:
-- ``ingest_documents``: reads a file (CSV, txt, pdf, etc.), splits the content into
-  overlapping chunks, generates a MiniLM embedding for each chunk, and stores the
-  chunk together with the embedding in the ``doc_chunks`` table.
-- ``query_documents``: given a natural‑language query, computes its embedding,
-  performs a similarity search against stored chunk embeddings using the pgvector
-  ``cosine_distance`` operator, and returns the top‑k most similar chunks along
-  with an actual similarity score (1‑cosine_distance).
-
-The implementation deliberately avoids ``subprocess`` calls – all heavy‑lifting
-is performed in‑process using the ``sentence_transformers`` model.  The database
-schema is defined in ``backend/app/db/models.py`` where ``DocChunk.embedding`` is a
-``ARRAY(Float)`` column that will be converted to the ``VECTOR`` type via an Alembic
-migration.
-"""
-
-from typing import List, Tuple
-
+"""RAG persistence and Gemini answering, using MiniLM embeddings only."""
+from io import BytesIO
+from pathlib import Path
+from typing import Iterable
 from sentence_transformers import SentenceTransformer
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-
+from app.core.config import settings
 from app.db import models
-from app.db.base import SessionLocal
 
-# Load the embedding model once – re‑use for all calls.
-_model = SentenceTransformer("all-MiniLM-L6-v2")
-
-
-def _get_embedding(text: str) -> List[float]:
-    """Return a list of floats representing the embedding for *text*.
-
-    The ``SentenceTransformer`` model returns a NumPy array; we ``tolist()`` it to
-    store it in the ``ARRAY(Float)`` column.
-    """
-    return _model.encode(text).tolist()
-
-
-def ingest_documents(file_obj, source_uri: str | None = None) -> None:
-    """Ingest a document file into the database.
-
-    Parameters
-    ----------
-    file_obj: ``UploadFile`` or any file‑like object with a ``read`` method.
-    source_uri: optional identifier for the source (e.g., original filename).
-    """
-    # Read the entire file as text. For simplicity we assume UTF‑8 plain text.
-    content = file_obj.read().decode("utf-8")
-    # Very simple chunking: 500‑character windows with 200‑character overlap.
-    chunk_size = 500
-    overlap = 200
-    chunks = []
-    i = 0
-    while i < len(content):
-        chunk_text = content[i : i + chunk_size]
-        chunks.append(chunk_text)
-        i += chunk_size - overlap
-
-    db: Session = SessionLocal()
+_model = None
+def _embed(text: str) -> list[float]:
+    global _model
+    if _model is None: _model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+    vector = _model.encode(text).tolist()
+    if len(vector) != 384: raise RuntimeError("Unexpected embedding dimension")
+    return vector
+def _chunks(text: str, size: int = 900, overlap: int = 180) -> Iterable[str]:
+    start = 0
+    while start < len(text):
+        value = text[start:start + size].strip()
+        if value: yield value
+        start += size - overlap
+def extract_text(filename: str, content: bytes) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".txt": return content.decode("utf-8", errors="replace")
+    if suffix == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError("PDF support is unavailable; install backend requirements") from exc
+        return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages)
+    raise ValueError("Only PDF and TXT files are supported")
+def ingest_documents(db: Session, files: list[tuple[str, bytes]]) -> list[dict]:
+    created = []
     try:
-        # Create a Document record if it does not already exist.
-        doc = models.Document(title=source_uri or getattr(file_obj, "filename", "unknown"), source_uri=source_uri)
-        db.add(doc)
-        db.flush()  # obtain doc.id
-
-        for idx, chunk_text in enumerate(chunks):
-            embedding = _get_embedding(chunk_text)
-            db_chunk = models.DocChunk(
-                document_id=doc.id,
-                chunk_index=idx,
-                chunk_text=chunk_text,
-                embedding=embedding,
-                source_location=None,
-            )
-            db.add(db_chunk)
-        db.commit()
-    finally:
-        db.close()
-
-
-def query_documents(query: str, top_k: int = 5) -> List[Tuple[models.DocChunk, float]]:
-    """Return the *top_k* most similar document chunks for *query*.
-
-    The similarity score is computed as ``1 - cosine_distance`` (range 0‑1 where 1
-    is identical).  The function returns a list of ``(DocChunk, score)`` tuples.
-    """
-    q_vec = _get_embedding(query)
-    db: Session = SessionLocal()
+        for filename, content in files:
+            text = extract_text(filename, content)
+            chunks = list(_chunks(text))
+            if not chunks: raise ValueError(f"{filename} contains no extractable text")
+            doc = models.Document(title=filename, source_uri=filename); db.add(doc); db.flush()
+            for index, chunk in enumerate(chunks): db.add(models.DocChunk(document_id=doc.id, chunk_index=index, chunk_text=chunk, embedding=_embed(chunk), source_location=f"chunk {index + 1}"))
+            created.append({"id": doc.id, "title": filename, "chunks": len(chunks)})
+        db.commit(); return created
+    except Exception: db.rollback(); raise
+def retrieve(db: Session, question: str, top_k: int = 5) -> list[dict]:
+    vector = _embed(question)
+    distance = models.DocChunk.embedding.cosine_distance(vector).label("distance")
+    rows = db.execute(select(models.Document, models.DocChunk, distance).join(models.DocChunk, models.Document.id == models.DocChunk.document_id).order_by(distance).limit(top_k)).all()
+    return [{"document_id": doc.id, "title": doc.title, "chunk_index": chunk.chunk_index, "text": chunk.chunk_text, "similarity": round(1 - float(distance), 4)} for doc, chunk, distance in rows]
+def answer_question(db: Session, question: str, top_k: int = 5) -> dict:
+    evidence = retrieve(db, question, top_k)
+    if not evidence: return {"answer": "I could not find uploaded documents relevant to that question.", "citations": [], "evidence": []}
+    if not settings.GEMINI_API_KEY: raise RuntimeError("GEMINI_API_KEY is not configured; document retrieval is available, but answer generation is disabled")
+    import google.generativeai as genai
+    genai.configure(api_key=settings.GEMINI_API_KEY)
+    context = "\n\n".join(f"[{i + 1}] {item['title']} — {item['text']}" for i, item in enumerate(evidence))
+    prompt = f"Answer only from the evidence below. If it does not support an answer, say so. Cite sources as [1], [2].\n\nQuestion: {question}\n\nEvidence:\n{context}"
     try:
-        stmt = (
-            select(models.DocChunk, func.cosine_distance(models.DocChunk.embedding, q_vec).label("distance"))
-            .order_by(func.cosine_distance(models.DocChunk.embedding, q_vec))
-            .limit(top_k)
-        )
-        results = db.execute(stmt).all()
-        # Convert distance to similarity (1 - distance).
-        return [(row[0], 1 - float(row[1])) for row in results]
-    finally:
-        db.close()
+        response = genai.GenerativeModel(settings.GEMINI_MODEL).generate_content(prompt)
+        answer = (response.text or "").strip()
+        if not answer:
+            raise RuntimeError("Gemini returned an empty answer")
+    except Exception as exc:
+        raise RuntimeError(f"Gemini answer generation failed: {exc}") from exc
+    return {"answer": answer, "citations": [{"index": i + 1, "title": x["title"], "chunk_index": x["chunk_index"]} for i, x in enumerate(evidence)], "evidence": evidence}

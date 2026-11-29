@@ -1,46 +1,20 @@
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query
-from typing import List
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from ..db.session import get_db
-from ..services.rag_service import ingest_documents, query_documents
-from pydantic import BaseModel
-
+from app.db import models
+from app.db.session import get_db
+from app.services.rag_service import answer_question, ingest_documents
 router = APIRouter()
-
-class QueryResponse(BaseModel):
-    document_id: int
-    chunk_index: int
-    chunk_text: str
-    similarity: float
-
-@router.post("/rag/ingest", summary="Ingest one or more documents for RAG")
-def rag_ingest(files: List[UploadFile] = File(...), db: Session = Depends(get_db)):
-    """Ingest multiple uploaded files.
-    ``ingest_documents`` is synchronous, so we call it directly.
-    """
-    try:
-        ingest_documents(db, files)
-        return {"detail": "Documents ingested successfully"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-@router.get("/rag/query", response_model=List[QueryResponse], summary="Query RAG index")
-def rag_query(
-    q: str = Query(..., description="Search query"),
-    top_k: int = Query(5, ge=1, le=20, description="Number of results"),
-    db: Session = Depends(get_db)
-):
-    """Query the RAG index and return chunks with similarity scores."""
-    try:
-        results = query_documents(db, q, top_k=top_k)
-        return [
-            QueryResponse(
-                document_id=doc.id,
-                chunk_index=chunk.chunk_index,
-                chunk_text=chunk.chunk_text,
-                similarity=similarity,
-            )
-            for doc, chunk, similarity in results
-        ]
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+@router.post("/documents/upload")
+async def upload_documents(files: list[UploadFile] = File(...), db: Session = Depends(get_db)):
+    try: return {"documents": ingest_documents(db, [(f.filename or "untitled", await f.read()) for f in files])}
+    except ValueError as exc: raise HTTPException(422, str(exc))
+    except Exception as exc: raise HTTPException(500, str(exc))
+@router.get("/documents")
+def list_documents(db: Session = Depends(get_db)):
+    return [{"id": d.id, "title": d.title, "uploaded_at": d.uploaded_at} for d in db.query(models.Document).order_by(models.Document.uploaded_at.desc()).all()]
+class DocumentQuestion(BaseModel): question: str = Field(min_length=3); top_k: int = Field(5, ge=1, le=10)
+@router.post("/documents/query")
+def ask_documents(payload: DocumentQuestion, db: Session = Depends(get_db)):
+    try: return answer_question(db, payload.question, payload.top_k)
+    except RuntimeError as exc: raise HTTPException(503, str(exc))

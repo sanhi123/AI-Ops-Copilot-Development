@@ -1,30 +1,18 @@
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
+from uuid import uuid4
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
-
-from ..core.config import settings
-from ..db.base import SessionLocal
-from ..services.ingest import ingest_batch
-
+from app.db.session import get_db
+from app.services.ingest import ingest_csv_batch
+from app.db import models
 router = APIRouter()
+@router.post("/ingest/upload")
+async def upload_csvs(products: UploadFile = File(...), regions: UploadFile = File(...), sales: UploadFile = File(...), db: Session = Depends(get_db)):
+    for name, file in {"products": products, "regions": regions, "sales": sales}.items():
+        if not (file.filename or "").lower().endswith(".csv"): raise HTTPException(400, f"{name} must be a CSV file")
+    try: return ingest_csv_batch(db, str(uuid4()), await products.read(), await regions.read(), await sales.read())
+    except ValueError as exc: raise HTTPException(422, str(exc))
+    except Exception as exc: raise HTTPException(500, f"Ingestion failed: {exc}")
 
-class IngestRequest(BaseModel):
-    data_dir: str  # Path to directory containing CSV files
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-@router.post("/ingest/{batch_id}", tags=["ingest"])
-def ingest_endpoint(batch_id: str, payload: IngestRequest, db: Session = Depends(get_db)):
-    """Trigger CSV ingestion for a given batch.
-    The service expects CSV files (products.csv, regions.csv, sales.csv) in the given data_dir.
-    """
-    try:
-        ingest_batch(db=db, batch_id=batch_id, data_dir=payload.data_dir)
-        return {"status": "success", "batch_id": batch_id}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+@router.get("/ingest/batches")
+def list_batches(db: Session = Depends(get_db)):
+    return [{"batch_id": run.batch_id, "started_at": run.started_at, "finished_at": run.finished_at, "trigger_type": run.trigger_type, "failure_reason": run.failure_reason} for run in db.query(models.PipelineRun).order_by(models.PipelineRun.started_at.desc()).limit(100).all()]

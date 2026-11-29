@@ -16,13 +16,20 @@ class Settings(BaseSettings):
 
     # Optional AI integration
     GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+
+    # Weekly report scheduling (UTC by default so deployments are predictable).
+    REPORT_SCHEDULER_ENABLED: bool = True
+    REPORT_SCHEDULE_DAY: str = "mon"
+    REPORT_SCHEDULE_HOUR: int = 8
+    REPORT_TIMEZONE: str = "UTC"
 
     # Optional AWS integration
     AWS_REGION: str = "us-east-1"
     S3_BUCKET: Optional[str] = None
 
     model_config = {
-        "env_file": ".env",
+        "env_file": (".env", "../.env"),
         "extra": "ignore",
     }
 
