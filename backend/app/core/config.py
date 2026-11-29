@@ -1,40 +1,44 @@
-import os
+
 from pydantic_settings import BaseSettings
-from pydantic import Field, model_validator
+from pydantic import model_validator
 from typing import Optional
+
 
 class Settings(BaseSettings):
     # Database settings
-    POSTGRES_USER: str = Field(..., env='POSTGRES_USER')
-    POSTGRES_PASSWORD: str = Field(..., env='POSTGRES_PASSWORD')
-    POSTGRES_DB: str = Field(..., env='POSTGRES_DB')
-    POSTGRES_HOST: str = Field('db', env='POSTGRES_HOST')
-    POSTGRES_PORT: int = Field(5432, env='POSTGRES_PORT')
+    POSTGRES_USER: str = "postgres"
+    POSTGRES_PASSWORD: str = "postgres"
+    POSTGRES_DB: str = "ai_ops"
+    POSTGRES_HOST: str = "db"
+    POSTGRES_PORT: int = 5432
     POSTGRES_URL: Optional[str] = None
+    DATABASE_URL: Optional[str] = None
 
-    # Gemini API key
-    GEMINI_API_KEY: str = Field(..., env='GEMINI_API_KEY')
+    # Optional AI integration
+    GEMINI_API_KEY: Optional[str] = None
 
-    # AWS settings (placeholders)
-    AWS_REGION: str = Field('us-east-1', env='AWS_REGION')
-    S3_BUCKET: str = Field(..., env='S3_BUCKET')
+    # Optional AWS integration
+    AWS_REGION: str = "us-east-1"
+    S3_BUCKET: Optional[str] = None
 
-    class Config:
-        env_file = os.path.join(os.path.dirname(__file__), '..', '..', '..', '.env')
-        env_file_encoding = 'utf-8'
+    model_config = {
+        "env_file": ".env",
+        "extra": "ignore",
+    }
 
-    @model_validator(mode='after')
-    def build_postgres_url(cls, values):
-        if not values.POSTGRES_URL:
-            values.POSTGRES_URL = (
-                f"postgresql+psycopg2://{values.POSTGRES_USER}:{values.POSTGRES_PASSWORD}"
-                f"@{values.POSTGRES_HOST}:{values.POSTGRES_PORT}/{values.POSTGRES_DB}"
+    @model_validator(mode="after")
+    def build_postgres_url(self):
+        if self.DATABASE_URL and not self.POSTGRES_URL:
+            self.POSTGRES_URL = self.DATABASE_URL
+        elif not self.POSTGRES_URL:
+            self.POSTGRES_URL = (
+                f"postgresql+psycopg2://{self.POSTGRES_USER}:"
+                f"{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:"
+                f"{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
             )
-        return values
+        if not self.DATABASE_URL:
+            self.DATABASE_URL = self.POSTGRES_URL
+        return self
+
 
 settings = Settings()
-
-
-
-
-

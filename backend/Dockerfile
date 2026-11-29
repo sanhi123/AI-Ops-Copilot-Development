@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y \
     fonts-liberation \
     libglib2.0-0 \
     libnss3 \
-    libgdk-pixbuf2.0-0 \
+    libgdk-pixbuf-2.0-0 \
     libatk-bridge2.0-0 \
     libx11-6 \
     libxcomposite1 \

@@ -11,14 +11,14 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = "20231119090000"
- down_revision = None
+down_revision = None
 branch_labels = None
 depends_on = None
 
 
 def upgrade():
     # ### extensions ###
-    op.execute("CREATE EXTENSION IF NOT EXISTS pgvector")
+    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
     op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
 
     # ### create tables ###
@@ -99,14 +99,6 @@ def upgrade():
         "doc_chunks",
         ["search_vector"],
         postgresql_using="gin",
-    )
-    # HNSW index for ANN on embedding (cosine distance is default)
-    op.create_index(
-        "ix_doc_chunks_embedding_hnsw",
-        "doc_chunks",
-        ["embedding"],
-        postgresql_using="hnsw",
-        postgresql_with="(m=16, ef_construction=200)",
     )
 
 
